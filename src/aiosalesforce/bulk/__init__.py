@@ -1,5 +1,5 @@
 __all__ = [
-    "BulkClient",
+    "BulkClientV2",
 ]
 
-from .client import BulkClient
+from .v2 import BulkClientV2
