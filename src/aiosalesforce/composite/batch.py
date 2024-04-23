@@ -37,7 +37,7 @@ class Subrequest:
     binary_part_name: str | None
     binary_part_name_alias: str | None
 
-    __result: dict | None
+    __response: dict | None
 
     def __init__(
         self,
@@ -59,7 +59,7 @@ class Subrequest:
                 "must be provided."
             )
 
-        self.__result = None
+        self.__response = None
 
     def to_dict(self) -> dict:
         payload = {
@@ -71,79 +71,74 @@ class Subrequest:
         }
         return {key: value for key, value in payload.items() if value is not None}
 
-    def _set_result(self, result: dict) -> None:
-        self.__result = result
+    @property
+    def response(self) -> dict:
+        if self.__response is None:
+            raise InvalidStateError("Subrequest response has not been set")
+        return self.__response
+
+    @response.setter
+    def response(self, value: dict) -> None:
+        self.__response = value
 
     @property
     def done(self) -> bool:
-        return self.__result is not None
-
-    @property
-    def result(self) -> dict:
-        if self.__result is None:
-            raise InvalidStateError(
-                "Subrequest result has not been set. "
-                "Make sure that the parent CompositeBatchRequest has been executed."
-            )
-        return self.__result
+        return self.__response is not None
 
     @property
     def status_code(self) -> int:
-        status_code = self.result["statusCode"]
-        assert isinstance(status_code, int)
-        return status_code
+        return self.response["statusCode"]
 
     @property
-    def status(self) -> Literal["Pending", "Success", "Failure", "Halted"]:
-        if not self.done:
-            return "Pending"
-        match self.status_code:
-            case value if 200 <= value < 300:
-                return "Success"
-            case 412:
-                return "Halted"
-            case _:
-                return "Failure"
+    def result(self) -> dict | list | None:
+        return self.response["result"]
+
+    @property
+    def is_success(self) -> bool:
+        return 200 <= self.status_code < 300
 
     def raise_for_status(self) -> None:
         """Raise an exception if this subrequest failed."""
-        if self.status_code >= 300:
-            raise_salesforce_error(
-                httpx.Response(self.status_code, json=self.result["result"])
-            )
+        if not self.is_success:
+            raise_salesforce_error(httpx.Response(self.status_code, json=self.result))
 
 
 class QuerySubrequest(Subrequest):
     @property
     def records(self) -> list[dict]:
         self.raise_for_status()
-        return self.result["result"]["records"]
+        assert isinstance(self.result, dict)
+        return self.result["records"]
 
 
 class SobjectCreateSubrequest(Subrequest):
     @property
     def id(self) -> str:
         self.raise_for_status()
-        return self.result["result"]["id"]
+        assert isinstance(self.result, dict)
+        return self.result["id"]
 
 
 class SobjectGetSubrequest(Subrequest):
     @property
     def record(self) -> dict:
         self.raise_for_status()
-        return self.result["result"]
+        assert isinstance(self.result, dict)
+        return self.result
 
 
 class SobjectUpsertSubrequest(Subrequest):
     @property
     def id(self) -> str:
         self.raise_for_status()
-        return self.result["result"]["id"]
+        assert isinstance(self.result, dict)
+        return self.result["id"]
 
     @property
     def created(self) -> bool:
         self.raise_for_status()
-        return self.result["result"]["created"]
+        assert isinstance(self.result, dict)
+        return self.result["created"]
 
 
 class SobjectSubrequestClient:
@@ -379,40 +374,61 @@ class SobjectSubrequestClient:
 
 
 class CompositeBatchRequest:
+    """
+    Composite Batch request.
+
+    Parameters
+    ----------
+    salesforce_client : Salesforce
+        Salesforce client.
+    halt_on_error : bool, default False
+        If True, unprocessed subrequests will be halted if any subrequest fails.
+    autoraise : bool, default False
+        If True, an exception will be raised if any subrequest fails.
+    group_errors : bool, default False
+        Ignored if `autoraise` is False.
+        If True, raises an ExceptionGroup with all errors.
+        Otherwise, raises the first exception.
+
+    """
+
     salesforce_client: "Salesforce"
-    base_url: str
-    """Base URL in the format https://[subdomain(s)].my.salesforce.com/services/data/v[version]/composite/batch"""
-    subrequests: list[Subrequest]
     halt_on_error: bool
     autoraise: bool
+    group_errors: bool
+
+    subrequests: list[Subrequest]
 
     def __init__(
         self,
         salesforce_client: "Salesforce",
         halt_on_error: bool = False,
         autoraise: bool = False,
+        group_errors: bool = False,
     ) -> None:
         self.salesforce_client = salesforce_client
-        self.base_url = "/".join(
-            [
-                self.salesforce_client.base_url,
-                "services",
-                "data",
-                f"v{self.salesforce_client.version}",
-                "composite",
-                "batch",
-            ]
-        )
         self.halt_on_error = halt_on_error
         self.autoraise = autoraise
+        self.group_errors = group_errors
 
         self.subrequests = []
 
     async def execute(self) -> None:
-        """Execute composite batch and set subrequests' results."""
+        """Execute composite batch request and set subrequests' responses."""
+        if len(self.subrequests) == 0:
+            return
         response = await self.salesforce_client.request(
             "POST",
-            self.base_url,
+            "/".join(
+                [
+                    self.salesforce_client.base_url,
+                    "services",
+                    "data",
+                    f"v{self.salesforce_client.version}",
+                    "composite",
+                    "batch",
+                ]
+            ),
             content=json_dumps(
                 {
                     "haltOnError": self.halt_on_error,
@@ -423,20 +439,29 @@ class CompositeBatchRequest:
             ),
             headers={"Content-Type": "application/json", "Accept": "application/json"},
         )
-        # Salesforce escapes characters in Composite JSON response as if it was HTML
-        response_data = json_loads(unescape(response.content.decode("utf-8")))
         for subrequest, subrequest_response in zip(
-            self.subrequests, response_data["results"]
+            self.subrequests,
+            # Salesforce escapes characters in Composite JSON response as if it was HTML
+            json_loads(unescape(response.content.decode("utf-8")))["results"],
         ):
-            subrequest._set_result(subrequest_response)
-            if self.autoraise:
-                subrequest.raise_for_status()
+            subrequest.response = subrequest_response
+        if self.autoraise:
+            errors: list[Exception] = []
+            for subrequest in self.subrequests:
+                try:
+                    subrequest.raise_for_status()
+                except Exception as exc:
+                    errors.append(exc)
+            if len(errors) > 0:
+                if self.group_errors:
+                    raise ExceptionGroup("Composite Batch request error", errors)
+                raise errors[0]
 
     async def __aenter__(self) -> "CompositeBatchRequest":
         return self
 
     async def __aexit__(self, exc_type, exc, tb) -> None:
-        # Don't execute partial batches if an exception occurred
+        # Execute only if no exception occurred
         if exc is None:
             await self.execute()
 
