@@ -1,29 +1,3 @@
-<p align="center" style="font-size:40px; margin:0px 10px 0px 10px">
-    <em>⚡ aiosalesforce ⚡</em>
-</p>
-<p align="center">
-    <em>Asynchronous Python client for Salesforce APIs</em>
-</p>
-<p align="center">
-<a href="https://github.com/georgebv/aiosalesforce/actions/workflows/test.yml" target="_blank">
-    <img src="https://github.com/georgebv/aiosalesforce/actions/workflows/test.yml/badge.svg?event=pull_request" alt="Test">
-</a>
-<a href="https://codecov.io/gh/georgebv/aiosalesforce" target="_blank">
-    <img src="https://codecov.io/gh/georgebv/aiosalesforce/graph/badge.svg?token=KVMS7YVODO" alt="Coverage"/>
-</a>
-<a href="https://pypi.org/project/aiosalesforce" target="_blank">
-    <img src="https://badge.fury.io/py/aiosalesforce.svg" alt="PyPI Package">
-</a>
-</p>
-
-**Documentation:** https://georgebv.github.io/aiosalesforce
-
-**License:** [MIT](https://opensource.org/licenses/MIT)
-
-**Support:** [ask a question](https://github.com/georgebv/aiosalesforce/discussions)
-or [create an issue](https://github.com/georgebv/aiosalesforce/issues/new/choose),
-any input is appreciated and would help develop the project
-
 # About
 
 `aiosalesforce` is a modern, production-ready asynchronous Python client
